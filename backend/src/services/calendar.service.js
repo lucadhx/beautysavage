@@ -56,6 +56,7 @@ function publicEvent(event, extra = {}) {
     timezone: event.timezone || 'Europe/Paris',
     status: event.status,
     paymentSnapshot: event.paymentSnapshot || {},
+    optionsSnapshot: event.optionsSnapshot || [],
     notes: event.notes || '',
     cancellation: event.cancellation || {},
     source: event.source || {},
@@ -254,7 +255,8 @@ async function withLiveIdentity(events) {
       productSummary: p ? (String(p.subtitle || '').trim() || richTextToPlain(p.description || '', { maxLength: 220 })) : '',
       // LES OPTIONS PRISES — lues sur la ligne de vente (prix payé, photographié au paiement) ;
       // le temps ajouté et la description viennent de la fiche, quand l'option y existe encore.
-      ...optionsOfLine(line, p),
+      // Rendez-vous posé à la main : ses suppléments enregistrés au Manager.
+      ...(line ? optionsOfLine(line, p) : optionsOfLine({ optionsSnapshot: e.optionsSnapshot || [] }, p)),
     };
   });
 }
@@ -526,9 +528,13 @@ async function createEventLocked(payload) {
     Réservation d'une prestation sans heure de fin : le créneau court sur la
     durée de la fiche prestation, à partir de l'heure choisie.
   */
+  const optionsSnapshot = (payload.type || 'MANUAL_BLOCK') === 'SERVICE_BOOKING'
+    ? (await resolveBookingOptions(payload.productId, payload.optionKeys)) || []
+    : [];
   if (!payload.endsAt && payload.productId && (payload.type || 'MANUAL_BLOCK') === 'SERVICE_BOOKING') {
     const product = await CommerceProduct.findById(payload.productId).select('durationMinutes').lean();
-    const minutes = Math.max(5, Number(product?.durationMinutes || 60));
+    const extra = optionsSnapshot.reduce((sum, o) => sum + o.extraMinutes, 0);
+    const minutes = Math.max(5, Number(product?.durationMinutes || 60)) + extra;
     payload = { ...payload, endsAt: new Date(startsAt.getTime() + minutes * 60_000).toISOString() };
   }
   const endsAt = asDate(payload.endsAt, 'Fin');
@@ -579,10 +585,28 @@ async function createEventLocked(payload) {
       currency: 'EUR',
       balancePaymentMethod: payload.paymentSnapshot?.balancePaymentMethod || '',
     },
+    optionsSnapshot,
     notes: payload.notes || '',
     source: payload.source || {},
   });
   return { event, accountCreated };
+}
+
+/**
+ * LES SUPPLÉMENTS COCHÉS AU MANAGER, relus sur la fiche prestation : libellé,
+ * prix et temps ajouté viennent de la fiche, jamais du navigateur. Une clé
+ * inconnue ou une option désactivée est ignorée. `keys` absent → null (rien à
+ * changer) ; pas de prestation → aucun supplément.
+ */
+export async function resolveBookingOptions(productId, keys) {
+  if (!Array.isArray(keys)) return null;
+  if (!productId || !mongoose.isValidObjectId(String(productId))) return [];
+  const product = await CommerceProduct.findById(productId).select('options').lean();
+  const byKey = new Map((product?.options || []).filter((o) => o.active !== false).map((o) => [String(o.key), o]));
+  return [...new Set(keys.map(String))].filter((k) => byKey.has(k)).map((k) => {
+    const o = byKey.get(k);
+    return { key: k, label: String(o.label || ''), priceCents: Math.max(0, Number(o.priceCents || 0)), extraMinutes: Math.max(0, Number(o.extraMinutes || 0)) };
+  });
 }
 
 /**
@@ -681,6 +705,11 @@ async function updateEventLocked(id, payload) {
   event.startsAt = startsAt;
   event.endsAt = endsAt;
   if (payload.productId !== undefined) event.productId = payload.productId || null;
+  // Suppléments : ceux envoyés, sinon les actuels relus sur la (nouvelle) prestation.
+  if (event.type === 'SERVICE_BOOKING' && (payload.optionKeys !== undefined || payload.productId !== undefined)) {
+    const keys = Array.isArray(payload.optionKeys) ? payload.optionKeys : (event.optionsSnapshot || []).map((o) => o.key);
+    event.optionsSnapshot = (await resolveBookingOptions(event.productId, keys)) || [];
+  }
   // Fusion, pas remplacement : le lien au compte client (`customerId`) reste.
   if (payload.customerSnapshot) event.customerSnapshot = { ...(event.customerSnapshot || {}), ...payload.customerSnapshot };
   event.markModified('customerSnapshot');
@@ -693,7 +722,8 @@ async function updateEventLocked(id, payload) {
       ...payload.paymentSnapshot,
       totalCents,
       paidCents,
-      balanceDueCents: Math.max(0, totalCents - paidCents - Number(payload.paymentSnapshot.balancePaidCents || event.paymentSnapshot.balancePaidCents || 0)),
+      // `paidCents` comprend déjà le solde encaissé au salon : ne pas le retirer deux fois.
+      balanceDueCents: Math.max(0, totalCents - paidCents),
     };
   }
   const startChanged = event.startsAt.getTime() !== before.startsAt.getTime();

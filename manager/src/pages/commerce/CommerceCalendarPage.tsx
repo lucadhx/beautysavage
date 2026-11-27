@@ -17,6 +17,10 @@ import { SlotGroupPanel, StackCard, StackCarousel, type SlotGroupInfo } from './
 
 interface CalendarEvent {
   id: string;
+  /** Vente en ligne d'où vient le rendez-vous (rien = posé à la main). */
+  saleId?: string | null;
+  /** Suppléments d'un rendez-vous posé à la main. */
+  optionsSnapshot?: { key: string; label: string; priceCents: number; extraMinutes: number }[];
   type: 'SERVICE_BOOKING' | 'FORMATION_SESSION' | 'MANUAL_BLOCK';
   title: string;
   startsAt: string;
@@ -61,6 +65,22 @@ interface ServiceChoice {
   title: string;
   durationMinutes?: number;
   price?: { amountCents?: number };
+  options?: BookingOption[];
+}
+
+/** Supplément d'une prestation (option), tel que la fiche le décrit. */
+interface BookingOption {
+  key: string;
+  label: string;
+  priceCents?: number;
+  extraMinutes?: number;
+  active?: boolean;
+}
+
+/** « 32,50 » (clavier français du téléphone) comme « 32.50 » : Number('32,50') donnait NaN, donc 0 €. */
+function euroCents(value: string) {
+  const n = Number(String(value || '0').replace(/\s/g, '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
 }
 
 /** Une session issue d'une fiche formation — pas un rendez-vous : sa fiche est celle des inscrites. */
@@ -85,6 +105,10 @@ interface EventForm {
   customerPhone: string;
   totalEuros: string;
   paidEuros: string;
+  /** Suppléments cochés (clés des options de la prestation). */
+  optionKeys: string[];
+  /** Rendez-vous réservé et payé en ligne : ses options sont celles de la vente. */
+  online?: boolean;
   notes: string;
   /** Poser le rendez-vous par-dessus un blocage de l'institut (journée bloquée). */
   overBlocks?: boolean;
@@ -149,6 +173,7 @@ function defaultForm(day: Date): EventForm {
     customerPhone: '',
     totalEuros: '0',
     paidEuros: '0',
+    optionKeys: [],
     notes: '',
   };
 }
@@ -299,6 +324,8 @@ export default function CommerceCalendarPage() {
       customerPhone: event.customerSnapshot?.phone || '',
       totalEuros: String((event.paymentSnapshot?.totalCents || 0) / 100),
       paidEuros: String((event.paymentSnapshot?.paidCents || 0) / 100),
+      optionKeys: (event.optionsSnapshot || []).map((o) => o.key),
+      online: Boolean(event.saleId),
       notes: event.notes || '',
     });
     setEditing(event);
@@ -319,9 +346,11 @@ export default function CommerceCalendarPage() {
         endsAt: new Date(form.endsAt).toISOString(),
         customerSnapshot: { name: form.customerName, email: form.customerEmail, phone: form.customerPhone },
         paymentSnapshot: {
-          totalCents: Math.round(Number(form.totalEuros || 0) * 100),
-          paidCents: Math.round(Number(form.paidEuros || 0) * 100),
+          totalCents: euroCents(form.totalEuros),
+          paidCents: euroCents(form.paidEuros),
         },
+        // Réservé en ligne : ses options sont celles de la vente, on n'y touche pas d'ici.
+        ...(form.online ? {} : { optionKeys: form.type === 'SERVICE_BOOKING' ? form.optionKeys : [] }),
         notes: form.notes,
         overBlocks: form.type === 'SERVICE_BOOKING' && Boolean(form.overBlocks),
         notifyCustomer: form.notifyCustomer !== false,
@@ -354,10 +383,11 @@ export default function CommerceCalendarPage() {
         endsAt: new Date(form.endsAt).toISOString(),
         customerSnapshot: { name: form.customerName, email: form.customerEmail, phone: form.customerPhone },
         paymentSnapshot: {
-          totalCents: Math.round(Number(form.totalEuros || 0) * 100),
-          paidCents: Math.round(Number(form.paidEuros || 0) * 100),
-          depositCents: Math.round(Number(form.paidEuros || 0) * 100),
+          totalCents: euroCents(form.totalEuros),
+          paidCents: euroCents(form.paidEuros),
+          depositCents: euroCents(form.paidEuros),
         },
+        optionKeys: form.type === 'SERVICE_BOOKING' ? form.optionKeys : [],
         notes: form.notes,
         overBlocks: form.type === 'SERVICE_BOOKING' && Boolean(form.overBlocks),
       });
@@ -386,7 +416,7 @@ export default function CommerceCalendarPage() {
     setSaving(true);
     await api.cancelCalendarEvent(selected.id, {
       reason: cancelReason,
-      refundedCents: Math.round(Number(refundEuros || 0) * 100),
+      refundedCents: euroCents(refundEuros),
     });
     setSelected(null);
     setCancelOpen(false);
@@ -400,7 +430,7 @@ export default function CommerceCalendarPage() {
     if (!balanceEuros) return;
     setSaving(true);
     await api.recordCalendarBalancePayment(selected.id, {
-      amountCents: Math.round(Number(balanceEuros) * 100),
+      amountCents: euroCents(balanceEuros),
       method: 'ON_SITE',
     });
     setBalanceOpen(false);
@@ -832,8 +862,28 @@ function CreatePanel({
       ...form,
       productId: chosen._id,
       title: chosen.title,
+      optionKeys: [],
       endsAt: endFrom(form.startsAt, Number(chosen.durationMinutes || 60)),
       totalEuros: String((chosen.price?.amountCents || 0) / 100),
+    });
+  };
+
+  /*
+    SUPPLÉMENTS (options de la prestation) : cocher ajoute le prix au total et
+    le temps à l'heure de fin, comme sur la vitrine. Le total reste modifiable.
+  */
+  const serviceOptions = (service?.options || []).filter((o) => o.active !== false);
+  const toggleOption = (key: string) => {
+    if (!service) return;
+    const optionKeys = form.optionKeys.includes(key) ? form.optionKeys.filter((k) => k !== key) : [...form.optionKeys, key];
+    const chosenOptions = serviceOptions.filter((o) => optionKeys.includes(o.key));
+    const extraCents = chosenOptions.reduce((sum, o) => sum + Number(o.priceCents || 0), 0);
+    const extraMinutes = chosenOptions.reduce((sum, o) => sum + Number(o.extraMinutes || 0), 0);
+    setForm({
+      ...form,
+      optionKeys,
+      totalEuros: String((Number(service.price?.amountCents || 0) + extraCents) / 100),
+      endsAt: endFrom(form.startsAt, Number(service.durationMinutes || 60) + extraMinutes),
     });
   };
 
@@ -890,6 +940,42 @@ function CreatePanel({
           </Field>
         )}
       </div>
+
+      {form.type === 'SERVICE_BOOKING' && serviceOptions.length > 0 && !form.online && (
+        <section className="grid gap-2" data-testid="booking-options">
+          <p className="text-sm font-medium">Options</p>
+          <div className="flex flex-wrap gap-2">
+            {serviceOptions.map((o) => {
+              const on = form.optionKeys.includes(o.key);
+              return (
+                <Button
+                  key={o.key}
+                  type="button"
+                  variant={on ? 'default' : 'outline'}
+                  className="h-auto min-h-11 whitespace-normal py-2 text-left"
+                  aria-pressed={on}
+                  onClick={() => toggleOption(o.key)}
+                  data-testid={`booking-option-${o.key}`}
+                >
+                  {on ? <Check className="h-4 w-4 shrink-0" /> : <Plus className="h-4 w-4 shrink-0" />}
+                  <span>
+                    {o.label}
+                    <span className="ml-1 opacity-75">
+                      +{cents(o.priceCents)}{Number(o.extraMinutes || 0) > 0 ? ` · ${o.extraMinutes} min` : ''}
+                    </span>
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-muted-foreground">Le total et l’heure de fin suivent les options cochées.</p>
+        </section>
+      )}
+      {form.online && form.type === 'SERVICE_BOOKING' && (
+        <p className="rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground" data-testid="booking-options-online">
+          Réservé en ligne : les options choisies par la cliente sont dans la fiche du rendez-vous.
+        </p>
+      )}
 
       {/* QUAND */}
       <section className="grid grid-cols-[minmax(0,1fr)] gap-4 rounded-xl border bg-muted/20 p-3 sm:p-4" data-testid="when">
@@ -1017,8 +1103,8 @@ function CreatePanel({
               </FillFlash>
             </div>
           </section>
-          <Field label="Total" unit="€"><Input inputMode="decimal" value={form.totalEuros} onChange={(e) => setForm({ ...form, totalEuros: e.target.value })} /></Field>
-          <Field label="Acompte payé" unit="€"><Input inputMode="decimal" value={form.paidEuros} onChange={(e) => setForm({ ...form, paidEuros: e.target.value })} /></Field>
+          <Field label="Total" unit="€"><Input inputMode="decimal" value={form.totalEuros} onChange={(e) => setForm({ ...form, totalEuros: e.target.value })} data-testid="manual-total" /></Field>
+          <Field label="Acompte payé" unit="€"><Input inputMode="decimal" value={form.paidEuros} onChange={(e) => setForm({ ...form, paidEuros: e.target.value })} data-testid="manual-paid" /></Field>
         </div>
       )}
       <Field label="Notes"><Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>

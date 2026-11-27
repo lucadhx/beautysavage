@@ -46,6 +46,20 @@ const calendarEventSchema = new mongoose.Schema(
     },
     holdExpiresAt: { type: Date, default: null },
     paymentSnapshot: { type: moneySnapshotSchema, default: () => ({}) },
+    /**
+     * SUPPLÉMENTS d'un rendez-vous posé à la main (options de la prestation),
+     * relus sur la fiche au moment de l'enregistrement. Un rendez-vous réservé
+     * en ligne garde les siens sur sa ligne de vente.
+     */
+    optionsSnapshot: {
+      type: [new mongoose.Schema({
+        key: { type: String, required: true },
+        label: { type: String, default: '' },
+        priceCents: { type: Number, default: 0, min: 0 },
+        extraMinutes: { type: Number, default: 0, min: 0 },
+      }, { _id: false })],
+      default: [],
+    },
     notes: { type: String, default: '' },
     /**
      * Dernier déplacement par l'institut. Les rappels se comptent à partir de
