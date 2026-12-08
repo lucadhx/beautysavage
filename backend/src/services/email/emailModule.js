@@ -31,6 +31,7 @@ import {
   resolveReviewRequestClient,
   resolveAppointmentReminderClient,
   resolveSlotGroupAssignedAdmin,
+  resolveAppointmentCancelledAdmin,
   resolveCustomerEmailVerification,
   resolveCustomerPasswordReset,
   resolveGiftCardIssuedClient,
@@ -94,6 +95,7 @@ export async function initEmailModule({ skipBootstrap = false } = {}) {
   registerVariableResolver('FORMATION_SESSION_CANCELLED_CLIENT', resolveSessionCancelledClient);
   registerVariableResolver('REVIEW_REQUEST_CLIENT', resolveReviewRequestClient);
   registerVariableResolver('FORMATION_SLOT_ASSIGNED_ADMIN', resolveSlotGroupAssignedAdmin);
+  registerVariableResolver('APPOINTMENT_CANCELLED_ADMIN', resolveAppointmentCancelledAdmin);
   // Un avis reçu entre la planification et l'envoi annule l'e-mail.
   registerRelevanceGuard('review.requested', reviewRequestStillRelevant);
   registerVariableResolver('APPOINTMENT_REMINDER_CLIENT', resolveAppointmentReminderClient);

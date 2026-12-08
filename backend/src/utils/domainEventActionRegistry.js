@@ -238,6 +238,20 @@ export const DOMAIN_EVENT_ACTION_REGISTRY = Object.freeze({
       description: "Previent le client de l'annulation d'un rendez-vous.",
     },
   ],
+  'appointment.cancelled_by_customer': [
+    {
+      actionId: 'notify-admins-appointment-cancelled-by-customer',
+      actionType: ACTION_TYPE.SEND_EMAIL,
+      enabled: true,
+      templateId: 'APPOINTMENT_CANCELLED_ADMIN',
+      // Les comptes ADMIN de l'institut — jamais les DEV : le créneau libéré
+      // est une affaire de planning, pas une intervention technique.
+      recipientResolver: 'ADMIN_EMAILS',
+      // Répondre à la notification écrit directement à la cliente.
+      replyToVariable: 'clientEmail',
+      description: "Previent l'institut qu'une cliente a annule son rendez-vous (ou sa session) depuis son espace client.",
+    },
+  ],
 
   // --- Encaissement des frais de lancement -----------------------------------
   //

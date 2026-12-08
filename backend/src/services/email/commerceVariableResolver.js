@@ -326,6 +326,41 @@ export async function resolveSlotGroupAssignedAdmin({ event }) {
   };
 }
 
+/**
+ * ANNULATION PAR LA CLIENTE — l'institut apprend qui a annulé, quoi, pour
+ * quand, et ce qui a été remboursé : de quoi reproposer le créneau ou rappeler
+ * la cliente sans ouvrir le Manager.
+ */
+export async function resolveAppointmentCancelledAdmin({ event }) {
+  const p = event.payloadSafe;
+  const customer = await Customer.findById(p.customerId).lean();
+  if (!customer) {
+    throw new EmailVariableResolverError(D.UNKNOWN_RESOLVER, 'Client introuvable pour cet e-mail.');
+  }
+  const training = p.kind === 'TRAINING';
+  const clientName = [customer.firstName, customer.lastName].filter(Boolean).join(' ') || customer.email;
+  const eur = (cents) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(Number(cents || 0) / 100).replace(/ | /g, ' ');
+  const refundLabel = p.paidAmount > 0
+    ? `${eur(p.refundedAmount)} remboursés sur ${eur(p.paidAmount)} payés (${p.refundPercent} %)`
+    : 'Rien n’avait été payé en ligne';
+  return {
+    clientName,
+    clientEmail: customer.email,
+    clientPhone: customer.phone || '',
+    appointmentKind: training ? 'Session de formation' : 'Rendez-vous',
+    serviceName: p.appointmentTitle,
+    appointmentStart: p.appointmentStart,
+    appointmentEnd: p.appointmentEnd,
+    cancelledAt: p.cancelledAt,
+    timingLabel: p.onTime ? 'Dans les délais' : 'Hors délai (annulation tardive)',
+    refundLabel,
+    introText: training
+      ? `${clientName} a annulé sa place à la session « ${p.appointmentTitle} » depuis son espace client.`
+      : `${clientName} a annulé son rendez-vous « ${p.appointmentTitle} » depuis son espace client. Le créneau est de nouveau libre sur le site.`,
+    managerCalendarUrl: await managerUrl('/commerce/calendrier'),
+  };
+}
+
 /** Rendez-vous déplacé ou prestation changée par l'institut : ce qui change, et seulement ça. */
 export async function resolveAppointmentUpdatedClient({ event }) {
   const p = event.payloadSafe;
@@ -401,6 +436,7 @@ export default {
   resolveReviewRequestClient,
   resolveAppointmentReminderClient,
   resolveSlotGroupAssignedAdmin,
+  resolveAppointmentCancelledAdmin,
   resolveSessionRescheduledClient,
   resolveAppointmentUpdatedClient,
   resolveSessionCancelledClient,

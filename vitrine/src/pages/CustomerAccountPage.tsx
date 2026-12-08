@@ -1,9 +1,10 @@
 import * as React from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, LockKeyhole, MailCheck, UserPlus } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, MailCheck } from 'lucide-react';
 import { useCustomer } from '@/context/CustomerContext';
 import { customerApi, customerTokenStore, type Customer } from '@/lib/api';
 import { CustomerDashboard } from '@/components/account/CustomerDashboard';
+import { AuthScreen } from '@/components/account/AuthScreen';
 import { IdentityFields, identityComplete, identityOf, phoneOk, type Identity } from '@/components/account/IdentityFields';
 
 export default function CustomerAccountPage() {
@@ -117,60 +118,37 @@ export default function CustomerAccountPage() {
 
   if (!customer) {
     return (
-      <section className="flex min-h-screen items-center justify-center px-5 pb-20 pt-32">
-        <div className="w-full max-w-md rounded-lg border p-6 shadow-2xl" style={{ borderColor: 'var(--v-border)', background: 'var(--v-surface)' }}>
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full" style={{ background: 'color-mix(in srgb, var(--v-primary) 14%, transparent)' }}>
-            {mode === 'login' ? <LockKeyhole className="h-5 w-5" /> : <UserPlus className="h-5 w-5" />}
-          </div>
-          <h1 className="mt-5 text-center text-3xl font-semibold">{mode === 'login' ? 'Connexion cliente' : 'Création du compte'}</h1>
-          <p className="mt-2 text-center text-sm" style={{ color: 'var(--v-muted-foreground)' }}>
-            Accédez à vos achats, factures, cartes cadeaux et formations BeautySavage.
+      <AuthScreen
+        mode={mode}
+        retourQuery={retourQuery}
+        email={email}
+        password={password}
+        onEmail={(value) => { setEmail(value); setMessage(''); }}
+        onPassword={(value) => { setPassword(value); setMessage(''); }}
+        onSubmit={submit}
+        onForgotten={forgottenPassword}
+        identity={identity}
+        onIdentity={(next) => { setIdentity(next); setMessage(''); }}
+        message={message && (
+          <p role={messageTone === 'error' ? 'alert' : undefined} data-testid="auth-message" data-tone={messageTone}
+            className="mt-5 flex items-start gap-2 rounded-2xl border px-4 py-3 text-sm"
+            style={messageTone === 'error' ? { borderColor: '#fecaca', background: '#fef2f2', color: '#991b1b' } : { borderColor: 'color-mix(in srgb, var(--v-accent) 45%, transparent)', background: 'color-mix(in srgb, var(--v-accent) 9%, var(--v-background))', color: 'var(--v-foreground)' }}>
+            {messageTone === 'error' && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
+            <span className="min-w-0">
+              {message}
+              {existingAccount && (
+                <span className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={sendAccessLink} disabled={sendingLink} data-testid="send-access-link"
+                    className="rounded-full px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-60" style={{ background: '#991b1b' }}>
+                    {sendingLink ? 'Envoi…' : 'Recevoir mon lien d’accès'}
+                  </button>
+                  <Link to="/connexion-client" className="rounded-full border px-3.5 py-1.5 text-xs font-semibold" style={{ borderColor: '#fecaca' }}>Me connecter</Link>
+                </span>
+              )}
+            </span>
           </p>
-          <form onSubmit={submit} className="mt-6 grid gap-4">
-            {mode === 'register' && <IdentityFields value={identity} onChange={(next) => { setIdentity(next); setMessage(''); }} />}
-            <label className="grid gap-2 text-sm font-medium">
-              E-mail
-              <input className="v-field rounded-md px-3 py-3" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setMessage(''); }} required />
-            </label>
-            <label className="grid gap-2 text-sm font-medium">
-              Mot de passe
-              <input className="v-field rounded-md px-3 py-3" type="password" value={password} onChange={(e) => { setPassword(e.target.value); setMessage(''); }} required />
-            </label>
-            <button className="rounded-md px-5 py-3 font-semibold" style={{ background: 'var(--v-primary)', color: 'var(--v-primary-foreground)' }}>
-              {mode === 'login' ? 'Me connecter' : 'Créer mon compte'}
-            </button>
-          </form>
-          <div className="mt-5 grid gap-2 text-center text-sm">
-            {mode === 'login' ? (
-              <>
-                <button type="button" onClick={forgottenPassword} className="font-semibold" style={{ color: 'var(--v-muted-foreground)' }}>Mot de passe oublié</button>
-                <Link to={`/inscription-client${retourQuery}`} className="font-semibold">Créer un compte client</Link>
-              </>
-            ) : (
-              <Link to={`/connexion-client${retourQuery}`} className="font-semibold">J'ai déjà un compte</Link>
-            )}
-          </div>
-          {message && (
-            <p role={messageTone === 'error' ? 'alert' : undefined} data-testid="auth-message" data-tone={messageTone}
-              className="mt-4 flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm"
-              style={messageTone === 'error' ? { borderColor: '#fecaca', background: '#fef2f2', color: '#991b1b' } : { borderColor: 'var(--v-border)', color: 'var(--v-muted-foreground)' }}>
-              {messageTone === 'error' && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
-              <span className="min-w-0">
-                {message}
-                {existingAccount && (
-                  <span className="mt-2 flex flex-wrap gap-2">
-                    <button type="button" onClick={sendAccessLink} disabled={sendingLink} data-testid="send-access-link"
-                      className="rounded-md px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60" style={{ background: '#991b1b' }}>
-                      {sendingLink ? 'Envoi…' : 'Recevoir mon lien d’accès'}
-                    </button>
-                    <Link to="/connexion-client" className="rounded-md border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: '#fecaca' }}>Me connecter</Link>
-                  </span>
-                )}
-              </span>
-            </p>
-          )}
-        </div>
-      </section>
+        )}
+      />
     );
   }
 

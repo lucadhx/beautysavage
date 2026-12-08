@@ -7,6 +7,7 @@ import { logger } from '../utils/logger.js';
 import { cancelEvent, sessionBlocks } from './calendar.service.js';
 import { cancellationTerms } from './commercePaymentRules.js';
 import { refundInstitutePayment } from './instituteStripe.service.js';
+import { emitAndDispatch } from './events/domainEvent.service.js';
 
 /**
  * L'AGENDA DE LA CLIENTE — ses rendez-vous de prestation et ses sessions de
@@ -151,6 +152,13 @@ export async function cancelCustomerAppointment(customerId, appointmentId, now =
     await sale.save();
     session.reservedCount = Math.max(0, Number(session.reservedCount || 0) - Number(line.quantity || 1));
     await product.save();
+    const blocks = sessionBlocks(session);
+    await notifyInstituteOfCancellation({
+      kind: 'TRAINING', customerId, entityType: 'CommerceSale', entityId: sale._id, saleId: String(sale._id), ref: String(line._id),
+      title: line.productSnapshot?.title || product.title || 'Formation',
+      startsAt, endsAt: blocks[blocks.length - 1]?.endsAt || session.endsAt || startsAt,
+      paidCents: Number(line.totalCents || 0), terms, at: now,
+    });
     return { cancelled: true, refundCents: terms.refundCents, percent: terms.percent, onTime: terms.onTime };
   }
 
@@ -172,6 +180,42 @@ export async function cancelCustomerAppointment(customerId, appointmentId, now =
     await sale.save();
   }
   await cancelEvent(event._id, { reason, refundedCents: terms.refundCents });
+  await notifyInstituteOfCancellation({
+    kind: 'SERVICE', customerId, entityType: 'CalendarEvent', entityId: event._id, calendarEventId: String(event._id),
+    saleId: sale ? String(sale._id) : undefined,
+    title: event.title, startsAt: event.startsAt, endsAt: event.endsAt, paidCents: paid, terms, at: now,
+  });
   logger.info(`[agenda] ${event.title} annulé par la cliente — remboursé ${terms.refundCents} c (${terms.percent} %).`);
   return { cancelled: true, refundCents: terms.refundCents, percent: terms.percent, onTime: terms.onTime };
+}
+
+/**
+ * L'INSTITUT EST PRÉVENU quand une cliente annule elle-même depuis son espace
+ * client (e-mail APPOINTMENT_CANCELLED_ADMIN aux comptes ADMIN). Une annulation
+ * faite par l'institut ne passe pas ici : il n'a pas à se prévenir lui-même.
+ * L'e-mail est une conséquence : son échec n'annule jamais l'annulation.
+ */
+async function notifyInstituteOfCancellation({ kind, customerId, entityType, entityId, calendarEventId, saleId, ref, title, startsAt, endsAt, paidCents, terms, at }) {
+  const start = new Date(startsAt);
+  const end = new Date(endsAt || startsAt);
+  await emitAndDispatch({
+    type: 'appointment.cancelled_by_customer',
+    entityType,
+    entityId,
+    payloadSafe: {
+      kind,
+      customerId: String(customerId),
+      ...(calendarEventId ? { calendarEventId } : {}),
+      ...(saleId ? { saleId } : {}),
+      appointmentTitle: String(title || 'Rendez-vous').slice(0, 180),
+      appointmentStart: start.toISOString(),
+      appointmentEnd: (Number.isNaN(end.getTime()) ? start : end).toISOString(),
+      paidAmount: Math.max(0, Math.round(Number(paidCents || 0))),
+      refundedAmount: Math.max(0, Math.round(Number(terms.refundCents || 0))),
+      refundPercent: Math.min(100, Math.max(0, Math.round(Number(terms.percent || 0)))),
+      onTime: Boolean(terms.onTime),
+      cancelledAt: at.toISOString(),
+    },
+    idempotencyKey: `appointment-cancelled-by-customer:${entityId}:${ref || calendarEventId || ''}:${at.getTime()}`,
+  }).catch((err) => logger.warn(`[agenda] institut non prévenu de l'annulation : ${err.message}`));
 }

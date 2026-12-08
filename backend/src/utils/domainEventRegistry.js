@@ -260,6 +260,27 @@ export const DOMAIN_EVENT_REGISTRY = Object.freeze({
     }).strict(),
   },
 
+  'appointment.cancelled_by_customer': {
+    type: 'appointment.cancelled_by_customer',
+    description: "La cliente a annule elle-meme, depuis son espace client, un rendez-vous ou une session de formation : l'institut est prevenu.",
+    entityTypes: [ENTITY_TYPE.CALENDAR_EVENT, ENTITY_TYPE.COMMERCE_SALE],
+    retentionClass: RETENTION_CLASS.OPERATIONAL,
+    payloadSchema: z.object({
+      kind: z.enum(['SERVICE', 'TRAINING']),
+      customerId: z.string().max(64),
+      calendarEventId: z.string().max(64).optional(),
+      saleId: z.string().max(64).optional(),
+      appointmentTitle: z.string().max(180),
+      appointmentStart: z.string().max(40),
+      appointmentEnd: z.string().max(40),
+      paidAmount: z.number().int().nonnegative(),
+      refundedAmount: z.number().int().nonnegative(),
+      refundPercent: z.number().int().min(0).max(100),
+      onTime: z.boolean(),
+      cancelledAt: z.string().max(40),
+    }).strict(),
+  },
+
   'appointment.updated': {
     type: 'appointment.updated',
     description: "Un rendez-vous prestation a ete deplace ou sa prestation changee depuis le Manager.",
